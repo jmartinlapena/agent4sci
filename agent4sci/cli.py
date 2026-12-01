@@ -40,6 +40,7 @@ def _add_run_parser(sub):
     p.add_argument("--gpus", default="all", help="GPUs to expose to each container (Docker --gpus value, e.g. 'all' or 'device=0,1').")
     p.add_argument("--out", default="./runs", help="Directory to write run artifacts into.")
     p.add_argument("--dry-run", action="store_true", help="Print the commands that would run, without executing.")
+    p.add_argument("--era", metavar="CAMPAIGN.json", help="Run or resume all stages with a trusted ERA campaign specification.")
 
 
 def _add_list_parser(sub):
@@ -66,12 +67,21 @@ def build_parser() -> argparse.ArgumentParser:
     _add_list_parser(sub)
     _add_models_parser(sub)
     _add_watch_parser(sub)
+    review = sub.add_parser("review", help="Record a human decision on a completed ERA campaign.")
+    review.add_argument("run_dir")
+    review.add_argument("--decision", required=True, choices=("promote", "archive", "defer"))
+    review.add_argument("--reason", required=True)
     return parser
 
 
 def main(argv=None):
     parser = build_parser()
+    argv = sys.argv[1:] if argv is None else argv
     args = parser.parse_args(argv)
+    if getattr(args, "era", None):
+        fixed = ("--hours", "--model", "--project", "--image", "--gpus")
+        if any(any(flag.startswith(arg.split("=")[0]) for flag in fixed) for arg in argv if arg.startswith("--")):
+            parser.error("The ERA specification pins project, image, model, GPU and time budgets. Edit the campaign file.")
 
     if args.command is None:
         parser.print_help()
@@ -89,6 +99,9 @@ def main(argv=None):
     if args.command == "watch":
         from agent4sci.watch import cmd_watch
         return cmd_watch(args.run_dir)
+    if args.command == "review":
+        from agent4sci.era import review
+        return review(args.run_dir, args.decision, args.reason)
 
     parser.error(f"unknown command: {args.command}")
 

@@ -9,9 +9,9 @@ stage runs; the pipeline only describes what each stage does.
 """
 import os
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
-from dotenv import load_dotenv
 from rich.console import Console
 
 from agent4sci import prompts as P
@@ -37,18 +37,27 @@ def _prompt_path(name: str) -> str:
 
 
 def cmd_run(args) -> int:
-    load_dotenv(override=False)
-
-    image = resolve_image(args.project, args.image)
-    label = args.project or "this benchmark"
-    preset = get_preset(args.model)
-    eval_preset = get_preset(_EVAL_MODEL)
-    run_dir = Path(args.out) / _runid(args.project or "custom", args.model)
-    env = {
-        "HF_TOKEN": os.environ.get("HF_TOKEN", ""),
-        "ANTHROPIC_API_KEY": os.environ.get("ANTHROPIC_API_KEY", ""),
-        "OPENAI_API_KEY": os.environ.get("OPENAI_API_KEY", ""),
-    }
+    era_path = getattr(args, "era", None)
+    if era_path:
+        from agent4sci.era import campaign
+        from agent4sci.era_backend import EraBackend
+        cfg, adapter, signatures = campaign(era_path, skills=args.skills)
+        image, label = cfg["image"], cfg["project"]
+        preset, eval_preset = get_preset(cfg["model"]), get_preset(cfg["review_model"])
+        run_dir = Path(args.out).resolve() / cfg["name"]
+        backend = EraBackend(cfg, adapter, signatures, run_dir, args.dry_run)
+        backend_name, env = "era", {}
+        hours = cfg["wall_seconds"] / 3600
+    else:
+        from dotenv import load_dotenv
+        load_dotenv(override=False)
+        image = resolve_image(args.project, args.image)
+        label = args.project or "this benchmark"
+        preset, eval_preset = get_preset(args.model), get_preset(_EVAL_MODEL)
+        run_dir = Path(args.out) / _runid(args.project or "custom", args.model)
+        env = {k: os.environ.get(k, "") for k in ("HF_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY")}
+        backend_name, hours = "local", args.hours
+        backend = get_backend(backend_name, dry_run=args.dry_run)
     gpus = args.gpus
 
     hillclimb = Stage(
@@ -56,10 +65,10 @@ def cmd_run(args) -> int:
         skill_mounts=(preset.spec.skill_mounts if args.skills else {}),
         steps=[
             AgentStep(
-                name="hillclimb", prompt_text=P.render("hillclimb_start", label, hours=f"{args.hours:g}"),
+                name="hillclimb", prompt_text=P.render("hillclimb_start", label, hours=f"{hours:g}"),
                 command=preset.launch_command(_prompt_path("hillclimb")),
                 process_pattern=preset.process_pattern, sentinel=None,
-                deadline_s=args.hours * 3600,
+                deadline_s=hours * 3600,
             ),
             AgentStep(
                 name="wrapup", prompt_text=P.render("hillclimb_end", label, session_log_glob=preset.spec.session_log_glob),
@@ -88,27 +97,30 @@ def cmd_run(args) -> int:
         ],
     )
 
-    backend_name = "local"
-    backend = get_backend(backend_name, dry_run=args.dry_run)
     backend.register_secrets(env.values())
     backend.set_runid(run_dir.name)
 
     mode_note = " [dim](dry-run: no containers/jobs are started)[/dim]" if args.dry_run else ""
     _console.print(
         f"[bold]Agent4Sci run[/bold]{mode_note}\n"
-        f"  project : {args.project or '(custom image)'}\n"
+        f"  project : {label}\n"
         f"  image   : {image}\n"
         f"  model   : {preset.name} ({preset.family})\n"
-        f"  budget  : {args.hours}h hill-climb\n"
+        f"  budget  : {hours:g}h\n"
         f"  skills  : {'on' if args.skills else 'off'}\n"
         f"  backend : {backend_name}\n"
         f"  out     : {run_dir}\n"
     )
 
-    _console.rule("[bold]Stage 1 — Hill-climb")
-    backend.run_stage(hillclimb)
-    _console.rule("[bold]Stage 2 — Evaluate & audit")
-    backend.run_stage(evaluate)
+    with backend.session() if era_path and not args.dry_run else nullcontext():
+        _console.rule("[bold]Stage 1 — Hill-climb")
+        backend.run_stage(hillclimb)
+        _console.rule("[bold]Stage 2 — Evaluate & audit")
+        backend.run_stage(evaluate)
+        if era_path and not args.dry_run:
+            verdict = backend.state.get("audit")
+            _console.print(f"  frozen: {backend.state['frozen']['id']}   audit: {verdict}   artifacts: {run_dir}")
+            return 0 if verdict == "CLEAN" else 2
 
     audit_file = run_dir / "AUDIT_RESULTS.md"
     verdict_text = audit_file.read_text() if audit_file.exists() else ""

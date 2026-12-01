@@ -4,6 +4,7 @@ Shows which stage artifacts exist and tails the newest log. For a live feed,
 `tail -f <run-dir>/hillclimb.log` works too.
 """
 from pathlib import Path
+import json
 
 from rich.console import Console
 
@@ -17,6 +18,16 @@ def cmd_watch(run_dir: str, tail: int = 40) -> int:
 
     c = Console()
     c.print(f"[bold]{d}[/bold]")
+    if (d / "tree.json").is_file():
+        tree = json.loads((d / "tree.json").read_bytes())
+        c.print(f"  ERA: {tree['status']} | {len(tree['attempts'])} attempts | "
+                f"{tree['gpu_seconds']:.1f} GPU seconds | {tree['model_calls']} model calls")
+        if tree["attempts"]:
+            last = tree["attempts"][-1]
+            c.print(f"  {last['id']} from {last['parent']}: {last['status']} ({last['selection']})")
+        if (d / "human-decisions.json").is_file():
+            decision = json.loads((d / "human-decisions.json").read_bytes())[-1]
+            c.print(f"  human review: {decision['decision']} — {decision['reason']}", markup=False)
     for name in _ARTIFACTS:
         present = (d / name).exists()
         mark = "[green]✓[/green]" if present else "[dim]·[/dim]"

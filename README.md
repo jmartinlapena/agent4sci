@@ -21,6 +21,8 @@ Agent4Sci is a long-horizon testbed that measures the *scientific progress* toda
 
 ## 🧭 What is Agent4Sci?
 
+This fork adds an optional ERA search strategy to the Agent4Sci run pipeline. It can start from several measured solutions, revisit earlier branches, freeze the strongest candidate, run independent evaluation and retain the evidence for a fresh auditor. Use `agent4sci run --era campaign.json --out runs --skills` with a trusted benchmark adapter. [ERA campaign configuration and adapter contract](docs/era.md)
+
 Agent4Sci asks one demanding question:
 
 > *Given a paper, its codebase, training data, and a target metric, how much can a frontier agent improve over the published best, with no human help, under a fixed compute budget?*

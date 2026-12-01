@@ -1,0 +1,53 @@
+# ERA search in the Agent4Sci pipeline
+
+`agent4sci run --era campaign.json --out runs --skills` uses the existing hill-climb, wrap-up, evaluation and audit stages. The ERA backend replaces the linear research session with a persistent search tree. The original Docker runner remains available through the normal `run --project` and `run --image` entry points.
+
+The original Flat UCB Tree Search ranks measured solutions by reward, adds a visit-dependent exploration bonus, expands the highest-priority program and propagates the visit to its ancestors. This fork uses the same uniform-prior PUCT rule and gives tied scores their average rank. The operator can seed a whole measured tree, reserve exploration turns and supply another family's program as research context. Each new program has one primary parent. A lower-scoring program and its descendants remain eligible. Finishing the search freezes the highest observed reward. [ERA reference implementation](https://github.com/google-research/era/blob/012c2d3957a3a6a249af2bbeeae53bbbd2182558/implementation/futs.py) · [Research paper](https://arxiv.org/abs/2509.06503)
+
+## Campaign specification
+
+The JSON file supplies the campaign name, project, image, model presets, trusted adapter and budgets. The name identifies a resumable run under the output directory. Changing the specification, adapter, declared resources, search implementation or enabled skill text requires a fresh run name. A dry run constructs the stages. A regular invocation obtains an exclusive lock.
+
+```json
+{
+  "name": "experiment-01",
+  "project": "My benchmark",
+  "image": "my-frozen-image",
+  "model": "gpt-6.2-astra",
+  "review_model": "gpt-6.2-astra",
+  "adapter": "benchmark.py",
+  "resources": ["task.md"],
+  "iterations": 4,
+  "gpu_seconds": 3600,
+  "trial_seconds": 720,
+  "evaluation_seconds": 720,
+  "model_seconds": 360,
+  "model_calls": 8,
+  "wall_seconds": 9000,
+  "c_puct": 1.0,
+  "explore_every": 2,
+  "peer_context": 1
+}
+```
+
+Higher scores must mean better solutions under one comparable development protocol. For example, an adapter can use one minus a bounded official penalty. Every `explore_every` turns the selector chooses a node with the fewest direct expansions, then the fewest propagated visits. Other turns use FUTS. Candidate IDs, ranks, visits, PUCT priorities, selection reasons, hypotheses, code hashes and all failed attempts are recorded in `tree.json`. `trials.csv` is suitable for subsequent analysis. The GPU cap includes a reserve for evaluating the frozen candidate. Every model dispatch is charged before it starts. Reported tokens are recorded as usage. The enforced limits are GPU time, wall time, model calls, per-call time and trial count.
+
+## Trusted benchmark adapter
+
+The operator supplies a Python module defining `Driver(config, run_directory, adapter_directory)`. Keep this module and the protected judge outside the candidate's writable directories. The adapter implements these operations.
+
+| Method | Contract |
+| --- | --- |
+| `seeds()` | Yield measured solutions in parent-first order. Each supplies `id`, `parent` or null, `family`, full executable `program`, finite `score` and `metrics`. Verify common protocol and artifact provenance. |
+| `agent(stage, prompt, evidence, work, seconds)` | Run an isolated role. Hill-climb returns `family`, `hypothesis`, `prediction`, `discard` and `program`. Wrap-up returns `summary` and `methodology`. The evaluator returns `report`. The auditor returns `report` and a structured `verdict`. Include `tokens` when measured. |
+| `execute(source, work, seconds, stage)` | Run the candidate within the benchmark sandbox. A private evaluator returns `status="valid"`, finite `score`, `metrics` and `gpu_seconds`. For an unsuccessful attempt return a reason and measured GPU usage. Development and frozen evaluation receive independently staged inputs. |
+| `recover(work)` | Reconcile only the worker owned by this attempt. A durable, validated result may be restored as `measurement.json`. An interrupted trial without a receipt conservatively consumes its reservation. An ambiguous final evaluation requires inspection. |
+| `audit_evidence(directory, state)` | Verify measured artifacts and return the evidence available to the independent auditor. Keep private labels, credentials and held-out examples inside the evaluator boundary. |
+
+`agent4sci.backends.codex_role.codex_role` implements a schema-constrained, tool-free Codex role under an authenticated Linux account. The benchmark owns execution and may expose its full scientific programming interface inside a container. With `--skills`, the research role receives the packaged research, experiment and checklist materials. An adapter can add approved literature, data conventions and task-specific instructions. The search engine records the other programs supplied as context.
+
+The four stage outputs remain `SUMMARY.md`, `METHODOLOGY.md`, `EVAL_RESULTS.md` and `AUDIT_RESULTS.md`. A successful audit leaves the campaign awaiting human review. A compromised or inconclusive verdict quarantines it and returns a nonzero exit code. The evaluator's numeric receipt and the per-attempt artifacts remain available independently of the model's written reports. Use `agent4sci watch runs/experiment-01` to inspect progress and run the original command to resume.
+
+Run `python -m pytest` for the upstream suite and the ERA integration checks, including revisiting a weaker branch, independent evaluation, an interrupted GPU attempt, concurrent supervisors, exact duplicates, exhausted budgets, artifact changes and a compromised audit. [Executable test adapter](../tests/era_fixture.py)
+
+After review, use `agent4sci review runs/experiment-01 --decision defer --reason "repeat in another region"`. The supported decisions are `defer`, `archive` and `promote`. The command retains the complete decision history with the frozen program hash and the independent measurement hash. Promotion requires a clean audit.
