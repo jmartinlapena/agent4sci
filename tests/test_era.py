@@ -115,6 +115,30 @@ def test_campaign_rejects_conflicting_cli_budget(workspace):
     assert exc.value.code == 2 and not (workspace / "test-era").exists()
 
 
+def test_adapter_peer_selection_and_trial_columns(workspace):
+    import csv
+    adapter = workspace / "adapter_test.py"
+    fixture = Path(__file__).with_name("era_fixture.py").read_text(encoding="utf-8")
+    adapter.write_text(fixture + '''
+
+FixtureDriver = Driver
+class Driver(FixtureDriver):
+    trial_columns = {"judge_status":"unscored", "training_protocol":None}
+    def select_peers(self, nodes, parent, limit):
+        return [key for key in reversed(nodes) if key != parent["id"]][:limit]
+    def execute(self, source, work, seconds, stage):
+        return {**super().execute(source, work, seconds, stage), "judge_status":"accepted"}
+''', encoding="utf-8")
+    p = spec(workspace, adapter=str(adapter), iterations=1, peer_context=1)
+    assert run(p) == 0
+    out = workspace/"test-era"
+    trial = load(out/"tree.json")["attempts"][0]
+    assert trial["inspirations"] == ["C"] and trial["measurement_fields"]["judge_status"] == "accepted"
+    with (out/"trials.csv").open(newline="",encoding="utf-8") as stream:
+        row = next(csv.DictReader(stream))
+        assert row["judge_status"] == "accepted" and row["training_protocol"] == ""
+
+
 def test_crash_is_not_resubmitted(workspace):
     p = spec(workspace, break_once=True, iterations=1)
     with pytest.raises(KeyboardInterrupt):

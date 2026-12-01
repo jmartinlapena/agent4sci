@@ -27,13 +27,15 @@ class EraBackend(Backend):
         write(self.file, self.state)
         out = io.StringIO(newline="")
         rows = csv.writer(out, lineterminator="\n")
+        columns = getattr(self.driver, "trial_columns", {})
         rows.writerow(("id", "parent", "family", "selection", "status", "started_unix", "finished_unix",
-                       "gpu_seconds", "tokens_reported", "reward", "hypothesis", "reason"))
+                       "gpu_seconds", "tokens_reported", "reward", "hypothesis", "reason", *columns))
         for a in self.state["attempts"]:
             node = self.state["nodes"].get(a["id"], {})
             rows.writerow((a["id"], a["parent"], a.get("family"), a["selection"], a["status"], a.get("started"),
                            a.get("finished"), a.get("gpu_charged"), a.get("tokens"), node.get("score"),
-                           a.get("hypothesis"), a.get("reason")))
+                           a.get("hypothesis"), a.get("reason"),
+                           *(a.get("measurement_fields", {}).get(k, default) for k, default in columns.items())))
         atomic(self.directory / "trials.csv", out.getvalue().encode())
 
     def initialize(self):
@@ -113,6 +115,9 @@ class EraBackend(Backend):
                 raise ValueError("Missing official measurements")
         attempt["gpu_charged"] = charged
         self.state["gpu_seconds"] += charged
+        columns = getattr(self.driver, "trial_columns", {})
+        if columns:
+            attempt["measurement_fields"] = {k: measurement.get(k, default) for k, default in columns.items()}
         if not valid:
             attempt.update(status="failed", reason=str(measurement.get("reason", "Invalid execution")))
             return
@@ -134,8 +139,16 @@ class EraBackend(Backend):
                 self.save()
                 evidence = {"parent": node["id"], "program": program_file(self.directory, node),
                             "history": self.history(), "id": attempt["id"]}
-                peers = sorted(self.state["nodes"].values(), key=lambda n: -n["score"])
-                peers = [n for n in peers if n["family"] != node["family"]][:self.cfg.get("peer_context", 1)]
+                limit = self.cfg.get("peer_context", 1)
+                if hasattr(self.driver, "select_peers"):
+                    ids = self.driver.select_peers(self.state["nodes"], node, limit)
+                    if len(ids) > limit or len(set(ids)) != len(ids) or any(
+                            key == node["id"] or key not in self.state["nodes"] for key in ids):
+                        raise ValueError("Invalid research examples from campaign adapter")
+                    peers = [self.state["nodes"][key] for key in ids]
+                else:
+                    peers = sorted(self.state["nodes"].values(), key=lambda n: -n["score"])
+                    peers = [n for n in peers if n["family"] != node["family"]][:limit]
                 attempt["inspirations"] = [n["id"] for n in peers]
                 evidence["other_programs"] = {n["id"]: program_file(self.directory, n) for n in peers}
                 if self.skills:
