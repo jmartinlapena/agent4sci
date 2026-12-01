@@ -164,3 +164,11 @@ def test_module_exit_code_for_quarantined_run(workspace):
                              "--out", str(workspace)], capture_output=True)
     assert result.returncode == 2, result.stderr
     assert load(workspace / "test-era/promotion.json")["decision"] == "retain"
+
+
+def test_inherited_branch_is_researchable_without_repeating_its_confirmation(workspace):
+    p = spec(workspace, promotion_incumbent="A", confirm_new_or_incumbent=True, inherited_score=1.0, iterations=1)
+    assert run(p) == 0
+    state = load(workspace / "test-era/tree.json")
+    assert state["attempts"][0]["parent"] == "B"
+    assert state["nodes"]["B"]["score"] == 1 and state["frozen"]["id"] == "A"

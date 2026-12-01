@@ -50,6 +50,8 @@ The four stage outputs are `SUMMARY.md`, `METHODOLOGY.md`, `EVAL_RESULTS.md` and
 
 ## Autonomous promotion
 
+For a continuation, the adapter can import measured prior programs as seeds with their original development rewards and ancestry. Set `confirm_new_or_incumbent` to `true` to use these programs for search and select the current incumbent or a newly measured trial for independent confirmation. The complete historical tree stays available to the selector.
+
 Set `"promotion_incumbent": "A"` to name a measured starting solution. The supervisor reserves four closing calls, including a fresh decision role after evaluation and audit. For paired independent evaluation, the trusted adapter attaches `"comparison": {"incumbent": "A", "gain": 0.02}` to its valid receipt. Positive gain means improvement over the named incumbent on the same held-out observations. The `promotion` role returns `decision` (`promote` or `retain`) and a scientific `reason`.
 
 A candidate qualifies after a strict development gain, a strict paired confirmation gain and a clean audit. The agent weighs effect size, uncertainty and consistency. It may retain the incumbent even when the candidate qualifies. An inconclusive audit, unusable evidence or an unavailable decision role preserves the incumbent and marks the campaign as quarantined. `champion/solution.py` contains the effective selected program. `promotion.json` records the measured gains, rationale, selected program and evidence hashes. Resuming verifies those artifacts and reuses the recorded decision. All branches remain available.

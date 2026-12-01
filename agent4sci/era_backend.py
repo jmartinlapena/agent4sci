@@ -216,7 +216,11 @@ class EraBackend(Backend):
             self.trial(step, attempt)
             attempt["finished"] = time.time()
             self.save()
-        best = max(self.state["nodes"].values(), key=lambda n: n["score"])
+        candidates = self.state["nodes"].values()
+        if self.cfg.get("confirm_new_or_incumbent"):
+            incumbent = self.cfg["promotion_incumbent"]
+            candidates = [n for n in candidates if n["id"] == incumbent or n["id"].startswith("trial-")]
+        best = max(candidates, key=lambda n: n["score"])
         atomic(self.directory / "best_checkpoints" / "solution.py", program_file(self.directory, best).encode())
         self.state["frozen"] = {"id": best["id"], "sha256": best["sha256"], "score": best["score"]}
         self.state["status"] = "frozen"

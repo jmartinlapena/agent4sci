@@ -8,7 +8,8 @@ class Driver:
 
     def seeds(self):
         for key, parent, score in (("A", None, .8), ("B", "A", .35), ("C", "A", .15)):
-            yield dict(id=key, parent=parent, score=score, program=key, family=key, metrics={"fold": 3})
+            yield dict(id=key, parent=parent, score=self.cfg.get("inherited_score", score) if key == "B" else score,
+                       program=key, family=key, metrics={"fold": 3})
 
     def agent(self, stage, prompt, evidence, work, seconds):
         assert prompt and seconds > 0

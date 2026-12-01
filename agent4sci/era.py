@@ -68,6 +68,8 @@ def campaign(path, skills=False):
             raise ValueError(f"{key} must be a positive integer")
     if "promotion_incumbent" in cfg:
         label(cfg["promotion_incumbent"])
+    if "confirm_new_or_incumbent" in cfg and (type(cfg["confirm_new_or_incumbent"]) is not bool or "promotion_incumbent" not in cfg):
+        raise ValueError("confirm_new_or_incumbent needs a boolean and a measured promotion_incumbent")
     if cfg["gpu_seconds"] <= cfg["evaluation_seconds"] or cfg["model_calls"] <= closing_calls(cfg):
         raise ValueError("Reserve GPU time, one research call and all closing calls")
     if finite(cfg["c_puct"]) < 0:
