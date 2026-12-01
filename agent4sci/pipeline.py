@@ -117,10 +117,16 @@ def cmd_run(args) -> int:
         backend.run_stage(hillclimb)
         _console.rule("[bold]Stage 2 — Evaluate & audit")
         backend.run_stage(evaluate)
+        if era_path and "promotion_incumbent" in cfg:
+            _console.rule("[bold]Stage 3 — Autonomous promotion")
+            if not args.dry_run:
+                from agent4sci.promotion import decide
+                decision = decide(backend)
+                _console.print(f"  {decision['decision']}: {decision['selected']['id']}", markup=False)
         if era_path and not args.dry_run:
             verdict = backend.state.get("audit")
             _console.print(f"  frozen: {backend.state['frozen']['id']}   audit: {verdict}   artifacts: {run_dir}")
-            return 0 if verdict == "CLEAN" else 2
+            return 0 if verdict == "CLEAN" and backend.state["status"] != "quarantined" else 2
 
     audit_file = run_dir / "AUDIT_RESULTS.md"
     verdict_text = audit_file.read_text() if audit_file.exists() else ""

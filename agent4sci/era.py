@@ -54,6 +54,10 @@ def research_skills():
     return {p.relative_to(root).as_posix(): p.read_text(encoding="utf-8") for p in sorted(root.rglob("*.md"))}
 
 
+def closing_calls(cfg):
+    return 4 if "promotion_incumbent" in cfg else 3
+
+
 def campaign(path, skills=False):
     path = Path(path).resolve(strict=True)
     cfg = load(path)
@@ -62,13 +66,15 @@ def campaign(path, skills=False):
                 "model_seconds", "model_calls", "wall_seconds", "explore_every"):
         if type(cfg[key]) is not int or cfg[key] <= 0:
             raise ValueError(f"{key} must be a positive integer")
-    if cfg["gpu_seconds"] <= cfg["evaluation_seconds"] or cfg["model_calls"] < 4:
-        raise ValueError("Reserve GPU time and three independent closing calls")
+    if "promotion_incumbent" in cfg:
+        label(cfg["promotion_incumbent"])
+    if cfg["gpu_seconds"] <= cfg["evaluation_seconds"] or cfg["model_calls"] <= closing_calls(cfg):
+        raise ValueError("Reserve GPU time, one research call and all closing calls")
     if finite(cfg["c_puct"]) < 0:
         raise ValueError("c_puct must be non-negative")
     if type(cfg.get("peer_context", 1)) is not int or cfg.get("peer_context", 1) < 0:
         raise ValueError("peer_context must be a non-negative integer")
-    if cfg["wall_seconds"] <= 3 * cfg["model_seconds"] + cfg["evaluation_seconds"]:
+    if cfg["wall_seconds"] <= closing_calls(cfg) * cfg["model_seconds"] + cfg["evaluation_seconds"]:
         raise ValueError("Wall budget must leave time for search and closing stages")
     adapter = (path.parent / cfg["adapter"]).resolve(strict=True)
     def signature(file):
@@ -81,6 +87,9 @@ def campaign(path, skills=False):
         sources["resource:" + name] = signature(path.parent / name)
     for name in ("era.py", "era_backend.py", "pipeline.py", "backends/codex_role.py", "prompts/prompts.yaml"):
         sources["agent4sci:" + name] = signature(Path(__file__).parent / name)
+    if "promotion_incumbent" in cfg:
+        sources["agent4sci:promotion.py"] = signature(Path(__file__).parent / "promotion.py")
+        sources["agent4sci:__main__.py"] = signature(Path(__file__).parent / "__main__.py")
     if skills:
         sources.update({"skill:" + n: digest(s.encode()) for n, s in research_skills().items()})
     return cfg, adapter, sources
@@ -156,6 +165,8 @@ def review(directory, decision, reason):
         raise ValueError("A scientific rationale is required")
     with exclusive(directory):
         state = load(directory / "tree.json")
+        if state.get("promotion"):
+            raise ValueError("This campaign has a recorded autonomous decision")
         if state["status"] not in ("awaiting_human_review", "quarantined"):
             raise ValueError("Finish evaluation and audit before recording a decision")
         if decision == "promote" and state.get("audit") != "CLEAN":

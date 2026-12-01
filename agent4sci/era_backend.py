@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from agent4sci.backends.base import Backend
-from agent4sci.era import atomic, digest, exclusive, finite, label, load, program_file, research_skills, select, write
+from agent4sci.era import atomic, closing_calls, digest, exclusive, finite, label, load, program_file, research_skills, select, write
 
 
 class EraBackend(Backend):
@@ -57,6 +57,8 @@ class EraBackend(Backend):
                           "source": path.as_posix(), "sha256": digest(code)}
         if not nodes:
             raise ValueError("At least one measured seed is required")
+        if "promotion_incumbent" in self.cfg and self.cfg["promotion_incumbent"] not in nodes:
+            raise ValueError("The promotion incumbent must be a measured starting solution")
         self.state = {"version": 1, "signatures": self.signatures, "nodes": nodes, "attempts": [],
                       "stages": {}, "model_calls": 0, "tokens_reported": 0, "gpu_seconds": 0,
                       "started": time.time(), "status": "searching"}
@@ -167,7 +169,7 @@ class EraBackend(Backend):
                     return
             if not receipt.is_file():
                 remaining = int(self.state["started"] + self.cfg["wall_seconds"] - time.time()
-                                - self.cfg["evaluation_seconds"] - 3 * self.cfg["model_seconds"])
+                                - self.cfg["evaluation_seconds"] - closing_calls(self.cfg) * self.cfg["model_seconds"])
                 attempt["gpu_limit"] = min(attempt["gpu_limit"], max(0, remaining))
                 if not attempt["gpu_limit"]:
                     raise ValueError("Deadline reached before execution")
@@ -201,9 +203,10 @@ class EraBackend(Backend):
         if attempts and attempts[-1]["status"] in ("generating", "generated", "executing"):
             self.trial(step, attempts[-1])
         deadline = self.state["started"] + self.cfg["wall_seconds"]
+        closing = closing_calls(self.cfg)
         while (len(attempts) < self.cfg["iterations"] and self.available() >= 1
-               and self.state["model_calls"] < self.cfg["model_calls"] - 3
-               and time.time() + 3 * self.cfg["model_seconds"] + self.cfg["evaluation_seconds"] < deadline):
+               and self.state["model_calls"] < self.cfg["model_calls"] - closing
+               and time.time() + closing * self.cfg["model_seconds"] + self.cfg["evaluation_seconds"] < deadline):
             parent, reason, priorities = select(self.state, self.cfg)
             attempt = {"id": f"trial-{len(attempts) + 1:04d}", "parent": parent,
                        "selection": reason, "priorities": priorities, "status": "generating",
@@ -253,9 +256,10 @@ class EraBackend(Backend):
                 self.state["gpu_seconds"] += used
                 self.state["stages"][name] = "scored"
                 self.save()
-            if evidence["evaluation"].get("status") != "valid":
+            if evidence["evaluation"].get("status") == "valid":
+                finite(evidence["evaluation"]["score"])
+            elif "promotion_incumbent" not in self.cfg:
                 raise RuntimeError("Independent evaluator rejected the frozen candidate")
-            finite(evidence["evaluation"]["score"])
         if name == "audit":
             evidence["evaluation"] = load(self.directory / "stages/eval/measurement.json")
             evidence["manifest"] = self.driver.audit_evidence(self.directory, self.state)
@@ -272,7 +276,8 @@ class EraBackend(Backend):
         self.state["stages"][name] = "done"
         if name == "audit":
             self.state["audit"] = report.get("verdict")
-            self.state["status"] = "awaiting_human_review" if report.get("verdict") == "CLEAN" else "quarantined"
+            clean_status = "deciding" if "promotion_incumbent" in self.cfg else "awaiting_human_review"
+            self.state["status"] = clean_status if report.get("verdict") == "CLEAN" else "quarantined"
         self.save()
 
     def write_transcript(self, name, work):

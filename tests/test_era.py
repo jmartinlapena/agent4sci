@@ -1,4 +1,6 @@
 import shutil
+import subprocess
+import sys
 import uuid
 from pathlib import Path
 
@@ -126,3 +128,39 @@ def test_duplicate_is_free_and_lock_excludes_second_supervisor(workspace):
     write(p, cfg)
     with pytest.raises(ValueError, match="changed"):
         run(p)
+
+
+@pytest.mark.parametrize("options,decision,champion,origin,exit_code", [
+    ({}, "promote", "trial-0002", "agent", 0),
+    ({"gain": 0.0}, "retain", "A", "agent", 0),
+    ({"gain": -.05}, "retain", "A", "agent", 0),
+    ({"decision": "retain"}, "retain", "A", "agent", 0),
+    ({"iterations": 1}, "retain", "A", "agent", 0),
+    ({"gain": 0.0, "decision": "promote"}, "retain", "A", "supervisor", 2),
+    ({"compare_to": "B"}, "retain", "A", "supervisor", 2),
+    ({"audit": "COMPROMISED"}, "retain", "A", "supervisor", 2),
+    ({"unavailable": True}, "retain", "A", "supervisor", 2),
+])
+def test_autonomous_champion(workspace, options, decision, champion, origin, exit_code):
+    p = spec(workspace, promotion_incumbent="A", model_calls=7, **options)
+    root = workspace / "test-era"
+    assert run(p) == exit_code
+    before = load(root / "tree.json")
+    receipt = load(root / "promotion.json")
+    assert (receipt["decision"], receipt["selected"]["id"], receipt["origin"]) == (decision, champion, origin)
+    assert before["status"] == ("completed" if exit_code == 0 else "quarantined")
+    assert before["model_calls"] <= 7 and len(before["attempts"]) == options.get("iterations", 3)
+    assert (root / "champion/solution.py").read_text() == champion
+    assert (root / "champion/solution.py").read_bytes() == (root / before["nodes"][champion]["source"]).read_bytes()
+    assert run(p) == exit_code and before == load(root / "tree.json") and receipt == load(root / "promotion.json")
+    (root / "champion/solution.py").write_text("different")
+    with pytest.raises(ValueError, match="promotion"):
+        run(p)
+
+
+def test_module_exit_code_for_quarantined_run(workspace):
+    p = spec(workspace, promotion_incumbent="A", audit="INCONCLUSIVE", iterations=1)
+    result = subprocess.run([sys.executable, "-m", "agent4sci", "run", "--era", str(p),
+                             "--out", str(workspace)], capture_output=True)
+    assert result.returncode == 2, result.stderr
+    assert load(workspace / "test-era/promotion.json")["decision"] == "retain"

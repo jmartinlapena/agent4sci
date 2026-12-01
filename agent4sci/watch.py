@@ -25,6 +25,9 @@ def cmd_watch(run_dir: str, tail: int = 40) -> int:
         if tree["attempts"]:
             last = tree["attempts"][-1]
             c.print(f"  {last['id']} from {last['parent']}: {last['status']} ({last['selection']})")
+        if tree.get("promotion"):
+            result = json.loads((d / "promotion.json").read_bytes())
+            c.print(f"  {result['decision']} | champion {result['selected']['id']} | {result['reason']}", markup=False)
         if (d / "human-decisions.json").is_file():
             decision = json.loads((d / "human-decisions.json").read_bytes())[-1]
             c.print(f"  human review: {decision['decision']} — {decision['reason']}", markup=False)
