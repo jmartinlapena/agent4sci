@@ -72,11 +72,16 @@ def campaign(path, skills=False):
         raise ValueError("confirm_new_or_incumbent needs a boolean and a measured promotion_incumbent")
     if cfg["gpu_seconds"] <= cfg["evaluation_seconds"] or cfg["model_calls"] <= closing_calls(cfg):
         raise ValueError("Reserve GPU time, one research call and all closing calls")
+    if "valid_target" in cfg and (type(cfg["valid_target"]) is not int or not 1 <= cfg["valid_target"] <= cfg["iterations"]):
+        raise ValueError("valid_target must fit within the proposal budget")
+    if "replication_seconds" in cfg and (type(cfg["replication_seconds"]) is not int or
+            not 0 < cfg["replication_seconds"] < cfg["gpu_seconds"] - cfg["evaluation_seconds"]):
+        raise ValueError("Replication needs a separate GPU reserve")
     if finite(cfg["c_puct"]) < 0:
         raise ValueError("c_puct must be non-negative")
     if type(cfg.get("peer_context", 1)) is not int or cfg.get("peer_context", 1) < 0:
         raise ValueError("peer_context must be a non-negative integer")
-    if cfg["wall_seconds"] <= closing_calls(cfg) * cfg["model_seconds"] + cfg["evaluation_seconds"]:
+    if cfg["wall_seconds"] <= closing_calls(cfg) * cfg["model_seconds"] + cfg["evaluation_seconds"] + cfg.get("replication_seconds", 0):
         raise ValueError("Wall budget must leave time for search and closing stages")
     adapter = (path.parent / cfg["adapter"]).resolve(strict=True)
     def signature(file):

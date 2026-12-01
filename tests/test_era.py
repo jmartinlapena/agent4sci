@@ -97,6 +97,17 @@ def test_exhaustion_and_no_recharge(workspace):
     assert run(p) == 0 and tree == load(workspace / "test-era/tree.json")
 
 
+def test_valid_target_then_reserved_replication_before_freeze(workspace):
+    p = spec(workspace, iterations=4, valid_target=2, replication_seconds=5)
+    assert run(p) == 0
+    folder = workspace / "test-era"
+    tree = load(folder / "tree.json")
+    assert len(tree["attempts"]) == 2 and all(a["status"] == "valid" for a in tree["attempts"])
+    assert tree["frozen"]["id"] == tree["replication"]["selected"] == "B"
+    assert tree["gpu_seconds"] == sum(a["gpu_charged"] for a in tree["attempts"]) + 5 + load(folder/"stages/eval/measurement.json")["gpu_seconds"]
+    assert run(p) == 0 and load(folder/"tree.json") == tree
+
+
 def test_campaign_rejects_conflicting_cli_budget(workspace):
     p = spec(workspace)
     with pytest.raises(SystemExit) as exc:

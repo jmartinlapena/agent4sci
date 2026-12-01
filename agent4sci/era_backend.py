@@ -92,7 +92,7 @@ class EraBackend(Backend):
         return answer
 
     def available(self):
-        reserved = self.cfg["evaluation_seconds"]
+        reserved = self.cfg["evaluation_seconds"] + self.cfg.get("replication_seconds", 0)
         return int(self.cfg["gpu_seconds"] - self.state["gpu_seconds"] - reserved)
 
     def history(self):
@@ -169,7 +169,8 @@ class EraBackend(Backend):
                     return
             if not receipt.is_file():
                 remaining = int(self.state["started"] + self.cfg["wall_seconds"] - time.time()
-                                - self.cfg["evaluation_seconds"] - closing_calls(self.cfg) * self.cfg["model_seconds"])
+                                - self.cfg["evaluation_seconds"] - self.cfg.get("replication_seconds", 0)
+                                - closing_calls(self.cfg) * self.cfg["model_seconds"])
                 attempt["gpu_limit"] = min(attempt["gpu_limit"], max(0, remaining))
                 if not attempt["gpu_limit"]:
                     raise ValueError("Deadline reached before execution")
@@ -204,9 +205,11 @@ class EraBackend(Backend):
             self.trial(step, attempts[-1])
         deadline = self.state["started"] + self.cfg["wall_seconds"]
         closing = closing_calls(self.cfg)
-        while (len(attempts) < self.cfg["iterations"] and self.available() >= 1
+        closing_seconds = closing * self.cfg["model_seconds"] + self.cfg["evaluation_seconds"]
+        while (self.state["status"] != "replicating" and len(attempts) < self.cfg["iterations"] and self.available() >= 1
+               and sum(a["status"] == "valid" for a in attempts) < self.cfg.get("valid_target", self.cfg["iterations"])
                and self.state["model_calls"] < self.cfg["model_calls"] - closing
-               and time.time() + closing * self.cfg["model_seconds"] + self.cfg["evaluation_seconds"] < deadline):
+               and time.time() + closing_seconds + self.cfg.get("replication_seconds", 0) < deadline):
             parent, reason, priorities = select(self.state, self.cfg)
             attempt = {"id": f"trial-{len(attempts) + 1:04d}", "parent": parent,
                        "selection": reason, "priorities": priorities, "status": "generating",
@@ -216,11 +219,23 @@ class EraBackend(Backend):
             self.trial(step, attempt)
             attempt["finished"] = time.time()
             self.save()
-        candidates = self.state["nodes"].values()
+        candidates = list(self.state["nodes"].values())
         if self.cfg.get("confirm_new_or_incumbent"):
             incumbent = self.cfg["promotion_incumbent"]
             candidates = [n for n in candidates if n["id"] == incumbent or n["id"].startswith("trial-")]
         best = max(candidates, key=lambda n: n["score"])
+        if "replication_seconds" in self.cfg:
+            self.state["status"] = "replicating"
+            self.save()
+            receipt = self.driver.replicate(candidates, self.cfg["replication_seconds"], deadline - closing_seconds)
+            charged = finite(receipt["gpu_seconds"])
+            if not 0 <= charged <= self.cfg["replication_seconds"]:
+                raise ValueError("Invalid replication GPU accounting")
+            best = next((node for node in candidates if node["id"] == receipt["selected"]), None)
+            if best is None or best["sha256"] != receipt["sha256"]:
+                raise ValueError("Replication selected a different program")
+            self.state["gpu_seconds"] += charged
+            self.state["replication"] = receipt
         atomic(self.directory / "best_checkpoints" / "solution.py", program_file(self.directory, best).encode())
         self.state["frozen"] = {"id": best["id"], "sha256": best["sha256"], "score": best["score"]}
         self.state["status"] = "frozen"

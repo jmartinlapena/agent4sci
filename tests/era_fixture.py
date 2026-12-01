@@ -51,3 +51,7 @@ class Driver:
 
     def recover(self, work):
         (work / "recovered").touch()
+
+    def replicate(self, nodes, budget, deadline):
+        chosen = next(node for node in nodes if node["id"] == "B")
+        return {"selected": chosen["id"], "sha256": chosen["sha256"], "gpu_seconds": budget}
