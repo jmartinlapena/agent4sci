@@ -71,11 +71,16 @@ def campaign(path, skills=False):
     if cfg["wall_seconds"] <= 3 * cfg["model_seconds"] + cfg["evaluation_seconds"]:
         raise ValueError("Wall budget must leave time for search and closing stages")
     adapter = (path.parent / cfg["adapter"]).resolve(strict=True)
-    sources = {"campaign": digest(path.read_bytes()), "adapter": digest(adapter.read_bytes())}
+    def signature(file):
+        data = file.read_bytes()
+        if file.suffix.lower() in (".json", ".py", ".md", ".yaml", ".yml", ".sh", ".toml", ".txt"):
+            data = data.replace(b"\r\n", b"\n")
+        return digest(data)
+    sources = {"campaign": signature(path), "adapter": signature(adapter)}
     for name in cfg.get("resources", []):
-        sources["resource:" + name] = digest((path.parent / name).read_bytes())
+        sources["resource:" + name] = signature(path.parent / name)
     for name in ("era.py", "era_backend.py", "pipeline.py", "backends/codex_role.py", "prompts/prompts.yaml"):
-        sources["agent4sci:" + name] = digest((Path(__file__).parent / name).read_bytes())
+        sources["agent4sci:" + name] = signature(Path(__file__).parent / name)
     if skills:
         sources.update({"skill:" + n: digest(s.encode()) for n, s in research_skills().items()})
     return cfg, adapter, sources

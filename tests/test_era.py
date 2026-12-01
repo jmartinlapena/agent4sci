@@ -59,7 +59,8 @@ def test_end_to_end_and_resume(workspace):
     assert tree["attempts"][1]["parent"] != "A" and tree["attempts"][1]["selection"] == "exploration"
     assert tree["frozen"]["id"] == "trial-0002"
     assert tree["model_calls"] == 6 and tree["gpu_seconds"] == 8
-    assert all((root / n).is_file() for n in ("SUMMARY.md", "METHODOLOGY.md", "EVAL_RESULTS.md", "AUDIT_RESULTS.md"))
+    assert all((root / n).is_file() for n in ("SUMMARY.md", "METHODOLOGY.md", "EVAL_RESULTS.md", "AUDIT_RESULTS.md",
+                                               "hillclimb_logs.jsonl", "eval_logs.jsonl"))
     assert run(p, "--skills") == 0 and tree == load(root / "tree.json")
     assert main(["watch", str(root)]) == 0
     (root / "seeds/B/solution.py").write_text("different")

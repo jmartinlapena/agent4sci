@@ -229,7 +229,7 @@ class EraBackend(Backend):
             raise ValueError("Frozen candidate changed")
         work = self.directory / "stages" / name
         work.mkdir(parents=True, exist_ok=True)
-        evidence = {"frozen": best, "history": self.history()}
+        evidence = {"frozen": best, "program": frozen.read_text(encoding="utf-8"), "history": self.history()}
         if name == "eval":
             receipt = work / "measurement.json"
             if not receipt.is_file():
@@ -266,12 +266,33 @@ class EraBackend(Backend):
             if not isinstance(report.get(field), str) or not report[field].strip():
                 raise ValueError(f"Missing {field} in {name}")
             atomic(self.directory / filename, (report[field] + "\n").encode())
+        if name in ("wrapup", "eval"):
+            self.write_transcript(name, work)
         self.state["tokens_reported"] += report.get("tokens") or 0
         self.state["stages"][name] = "done"
         if name == "audit":
             self.state["audit"] = report.get("verdict")
             self.state["status"] = "awaiting_human_review" if report.get("verdict") == "CLEAN" else "quarantined"
         self.save()
+
+    def write_transcript(self, name, work):
+        import json
+        paths = [work]
+        filename = "eval_logs.jsonl"
+        if name == "wrapup":
+            paths = [*sorted((self.directory / "trials").glob("trial-*")), work]
+            filename = "hillclimb_logs.jsonl"
+        lines = []
+        for folder in paths:
+            for path in [*sorted(folder.glob("incomplete-call-*/events.jsonl")), folder / "events.jsonl"]:
+                if path.is_file():
+                    for line in path.read_text(encoding="utf-8").splitlines():
+                        lines.append({"source": path.relative_to(self.directory).as_posix(), "event": json.loads(line)})
+            for receipt in ("model-result.json", "measurement.json"):
+                if (folder / receipt).is_file():
+                    lines.append({"source": (folder / receipt).relative_to(self.directory).as_posix(),
+                                  "result": load(folder / receipt)})
+        atomic(self.directory / filename, "".join(json.dumps(x, ensure_ascii=False) + "\n" for x in lines).encode())
 
     def run_stage(self, stage):
         if self.dry_run:
